@@ -1,0 +1,224 @@
+@import "tailwindcss";
+
+:root {
+  /* Apple (España) Dark Theater Palette */
+  --color-true-black: #000000;
+  --color-charcoal: #1d1d1f;
+  --color-smoke: #333336;
+  --color-graphite: #424245;
+  --color-ash-gray: #86868b;
+  --color-platinum: #cccccc;
+  --color-silk: #f5f5f7;
+  --color-pure-white: #ffffff;
+  --color-apple-blue: #0071e3;
+  --color-link-blue: #2997ff;
+  --color-deep-link: #0066cc;
+  --color-ember: #b64400;
+  --gradient-m5-spectrum: linear-gradient(108deg, rgb(0, 144, 247), rgb(186, 98, 252) 33%, rgb(242, 65, 107) 66%, rgb(245, 86, 0));
+
+  /* Typography */
+  --font-sf-pro-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Helvetica Neue", Arial, sans-serif;
+  --font-sf-pro-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+
+  /* Easing */
+  --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+
+  color-scheme: dark;
+}
+
+@theme {
+  --color-true-black: #000000;
+  --color-charcoal: #1d1d1f;
+  --color-smoke: #333336;
+  --color-graphite: #424245;
+  --color-ash-gray: #86868b;
+  --color-platinum: #cccccc;
+  --color-silk: #f5f5f7;
+  --color-pure-white: #ffffff;
+  --color-apple-blue: #0071e3;
+  --color-link-blue: #2997ff;
+  --color-deep-link: #0066cc;
+  --color-ember: #b64400;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sf-pro-text);
+    background-color: var(--color-true-black);
+    color: var(--color-silk);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    font-family: var(--font-sf-pro-text);
+    font-size: 17px;
+    font-weight: 400;
+    line-height: 1.47;
+    letter-spacing: -0.374px;
+    background-color: var(--color-true-black);
+    color: var(--color-silk);
+    margin: 0;
+    overflow-x: hidden;
+  }
+}
+
+.apple-display {
+  font-family: var(--font-sf-pro-display);
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" on, "numr" on;
+}
+
+.apple-glass {
+  background-color: rgba(66, 66, 69, 0.72);
+  backdrop-filter: blur(20px) saturate(1);
+  -webkit-backdrop-filter: blur(20px) saturate(1);
+}
+
+.m5-spectrum-bg {
+  background: var(--gradient-m5-spectrum);
+}
+
+/* Apple Theater Kinetic Animations (Compositor-only transform & opacity) */
+@keyframes theaterFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes theaterTextLine {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes theaterProfileEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.965) translate3d(0, 22px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes theaterPortraitReveal {
+  from {
+    opacity: 0;
+    transform: scale(0.88) translate3d(0, 16px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes theaterSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(32px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes theaterModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes theaterBarReveal {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-theater-view {
+  animation: theaterFadeUp 540ms var(--ease-apple) both;
+}
+
+.animate-theater-profile {
+  animation: theaterProfileEnter 600ms var(--ease-apple) both;
+}
+
+.animate-theater-portrait {
+  animation: theaterPortraitReveal 680ms var(--ease-apple) both;
+}
+
+.animate-theater-text {
+  animation: theaterTextLine 650ms var(--ease-apple) both;
+}
+
+.animate-theater-slide {
+  animation: theaterSlideIn 520ms var(--ease-apple) both;
+}
+
+.animate-theater-modal {
+  animation: theaterModalIn 340ms var(--ease-apple) both;
+}
+
+.animate-theater-bar {
+  transform-origin: left center;
+  animation: theaterBarReveal 760ms var(--ease-apple) both;
+}
+
+/* Scroll-triggered reveal state classes */
+.scroll-reveal {
+  opacity: 0;
+  transform: translate3d(0, 32px, 0) scale(0.985);
+  transition:
+    opacity 720ms var(--ease-apple),
+    transform 720ms var(--ease-apple);
+  will-change: opacity, transform;
+}
+
+.scroll-reveal.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-theater-view,
+  .animate-theater-profile,
+  .animate-theater-portrait,
+  .animate-theater-text,
+  .animate-theater-slide,
+  .animate-theater-modal,
+  .animate-theater-bar {
+    animation: none !important;
+  }
+
+  .scroll-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}
