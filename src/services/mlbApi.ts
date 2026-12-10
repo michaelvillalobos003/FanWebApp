@@ -1,10 +1,13 @@
 import { PLAYERS as CURATED_PLAYERS } from '../data/players';
 import {
+  DivisionStandings,
+  MlbGameSummary,
   Player,
   PlayerDetailData,
   PlayerRole,
   PlayerSeasonRow,
   PlayerSplitRow,
+  TeamStandingRow,
 } from '../types/statcast';
 
 const MLB_API_BASE = 'https://statsapi.mlb.com/api/v1';
@@ -705,4 +708,186 @@ export async function fetchPlayerDetail(mlbId: number): Promise<PlayerDetailData
   } catch {
     return null;
   }
+}
+
+interface MlbStandingRecordRaw {
+  division?: { id?: number; name?: string };
+  league?: { id?: number };
+  teamRecords?: Array<{
+    team?: { id?: number; name?: string; abbreviation?: string };
+    wins?: number;
+    losses?: number;
+    winningPercentage?: string;
+    gamesBack?: string;
+    divisionRank?: string;
+    runDifferential?: number;
+    streak?: { streakCode?: string };
+    records?: {
+      splitRecords?: Array<{ type?: string; wins?: number; losses?: number }>;
+    };
+  }>;
+}
+
+interface MlbScheduleGameRaw {
+  gamePk: number;
+  officialDate?: string;
+  seriesDescription?: string;
+  status?: {
+    abstractGameState?: string;
+    detailedState?: string;
+  };
+  linescore?: {
+    currentInningOrdinal?: string;
+    inningState?: string;
+    teams?: {
+      away?: { hits?: number; errors?: number };
+      home?: { hits?: number; errors?: number };
+    };
+  };
+  teams?: {
+    away?: {
+      score?: number;
+      isWinner?: boolean;
+      team?: { id?: number; name?: string; abbreviation?: string };
+    };
+    home?: {
+      score?: number;
+      isWinner?: boolean;
+      team?: { id?: number; name?: string; abbreviation?: string };
+    };
+  };
+}
+
+export interface ClubhouseFeedData {
+  standings: DivisionStandings[];
+  games: MlbGameSummary[];
+  gamesDateLabel: string;
+}
+
+let clubhouseFeedCache: ClubhouseFeedData | null = null;
+
+function mapScheduleGames(rawGames: MlbScheduleGameRaw[], dateFallback: string): MlbGameSummary[] {
+  return rawGames.map((g) => {
+    const awayTeam = g.teams?.away?.team;
+    const homeTeam = g.teams?.home?.team;
+    const state = g.status?.abstractGameState;
+    const isLive = state === 'Live';
+    const inningLabel =
+      isLive && g.linescore?.currentInningOrdinal
+        ? `${g.linescore.inningState ?? ''} ${g.linescore.currentInningOrdinal}`.trim()
+        : g.status?.detailedState ?? 'Scheduled';
+
+    return {
+      gamePk: g.gamePk,
+      gameDate: g.officialDate ?? dateFallback,
+      seriesDescription: g.seriesDescription ?? 'MLB Game',
+      statusText: inningLabel,
+      isLive,
+      away: {
+        teamId: awayTeam?.id ?? 0,
+        abbr: awayTeam?.abbreviation ?? 'AWY',
+        name: awayTeam?.name ?? 'Away',
+        score: g.teams?.away?.score,
+        hits: g.linescore?.teams?.away?.hits,
+        errors: g.linescore?.teams?.away?.errors,
+        isWinner: g.teams?.away?.isWinner,
+      },
+      home: {
+        teamId: homeTeam?.id ?? 0,
+        abbr: homeTeam?.abbreviation ?? 'HME',
+        name: homeTeam?.name ?? 'Home',
+        score: g.teams?.home?.score,
+        hits: g.linescore?.teams?.home?.hits,
+        errors: g.linescore?.teams?.home?.errors,
+        isWinner: g.teams?.home?.isWinner,
+      },
+    };
+  });
+}
+
+export async function fetchMlbClubhouseFeed(): Promise<ClubhouseFeedData> {
+  if (clubhouseFeedCache) return clubhouseFeedCache;
+
+  const today = new Date().toISOString().slice(0, 10);
+
+  const [standingsRes, todayScheduleRes] = await Promise.allSettled([
+    fetchJson<{ records?: MlbStandingRecordRaw[] }>(
+      `${MLB_API_BASE}/standings?leagueId=103,104&season=${MLB_SEASON}&standingsTypes=regularSeason&hydrate=team,division`
+    ),
+    fetchJson<{ dates?: Array<{ date?: string; games?: MlbScheduleGameRaw[] }> }>(
+      `${MLB_API_BASE}/schedule?sportId=1&date=${today}&hydrate=team,linescore`
+    ),
+  ]);
+
+  let standings: DivisionStandings[] = [];
+  if (standingsRes.status === 'fulfilled' && Array.isArray(standingsRes.value.records)) {
+    standings = standingsRes.value.records.map((rec) => {
+      const divName = rec.division?.name ?? 'MLB Division';
+      const isAL = rec.league?.id === 103 || divName.startsWith('American League');
+      const teams: TeamStandingRow[] = (rec.teamRecords ?? []).map((tr, idx) => {
+        const l10 = tr.records?.splitRecords?.find((s) => s.type === 'lastTen');
+        const abbr =
+          tr.team?.abbreviation ??
+          Object.entries(TEAM_ID_BY_ABBR).find(([, id]) => id === tr.team?.id)?.[0] ??
+          'MLB';
+
+        return {
+          teamId: tr.team?.id ?? TEAM_ID_BY_ABBR[abbr] ?? 0,
+          teamAbbr: abbr,
+          teamName: tr.team?.name ?? abbr,
+          wins: tr.wins ?? 0,
+          losses: tr.losses ?? 0,
+          pct: tr.winningPercentage ?? '.000',
+          gb: tr.gamesBack ?? '-',
+          streak: tr.streak?.streakCode ?? '—',
+          lastTen: l10 ? `${l10.wins ?? 0}-${l10.losses ?? 0}` : '—',
+          runDiff: tr.runDifferential ?? 0,
+          divisionRank: Number.parseInt(tr.divisionRank ?? `${idx + 1}`, 10) || idx + 1,
+        };
+      });
+
+      return {
+        divisionId: rec.division?.id ?? 0,
+        divisionName: divName.replace('American League ', 'AL ').replace('National League ', 'NL '),
+        league: isAL ? 'AL' : 'NL',
+        teams,
+      };
+    });
+  }
+
+  let games: MlbGameSummary[] = [];
+  let gamesDateLabel = `Games · ${today}`;
+
+  if (
+    todayScheduleRes.status === 'fulfilled' &&
+    (todayScheduleRes.value.dates?.[0]?.games?.length ?? 0) > 0
+  ) {
+    const rawGames = todayScheduleRes.value.dates![0].games!;
+    games = mapScheduleGames(rawGames, today).slice(0, 6);
+    gamesDateLabel = `Live & Today · ${today}`;
+  } else {
+    try {
+      const recent = await fetchJson<{
+        dates?: Array<{ date?: string; games?: MlbScheduleGameRaw[] }>;
+      }>(
+        `${MLB_API_BASE}/schedule?sportId=1&startDate=${MLB_SEASON}-10-01&endDate=${MLB_SEASON}-11-05&hydrate=team,linescore`
+      );
+      const allCompleted = (recent.dates ?? [])
+        .flatMap((d) => mapScheduleGames(d.games ?? [], d.date ?? ''))
+        .filter((g) => g.away.score !== undefined && g.home.score !== undefined);
+
+      if (allCompleted.length > 0) {
+        games = allCompleted.slice(-6).reverse();
+        gamesDateLabel = `${MLB_SEASON} Postseason Finals`;
+      }
+    } catch {
+      games = [];
+    }
+  }
+
+  const payload: ClubhouseFeedData = { standings, games, gamesDateLabel };
+  if (standings.length > 0 || games.length > 0) {
+    clubhouseFeedCache = payload;
+  }
+  return payload;
 }

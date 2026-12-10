@@ -32,6 +32,7 @@ import PlayersView from './components/PlayersView';
 import ProfileView from './components/ProfileView';
 import MatchupView from './components/MatchupView';
 import WatchlistView from './components/WatchlistView';
+import ChatAiDrawer from './components/ChatAiDrawer';
 
 interface ToastState {
   message: string;
@@ -61,12 +62,14 @@ export default function App() {
   const [matchupPlayerBId, setMatchupPlayerBId] = useState<string>(
     initialWorkspace.current.matchupPlayerBId
   );
+  const [playersTeamFilter, setPlayersTeamFilter] = useState<string>('ALL');
 
   const [user, setUser] = useState<ScoutUser | null>(null);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [notes, setNotes] = useState<ScoutingNote[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'signup'>('login');
+  const [chatOpen, setChatOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const workspaceSyncTimerRef = useRef<number | null>(null);
@@ -204,6 +207,16 @@ export default function App() {
   const openPlayerProfile = (playerId: string) => {
     setSelectedPlayerId(playerId);
     navigateTo('profile');
+  };
+
+  const handleExploreTeam = (teamAbbr: string) => {
+    setPlayersTeamFilter(teamAbbr || 'ALL');
+    navigateTo('players');
+  };
+
+  const handleExploreAllPlayers = () => {
+    setPlayersTeamFilter('ALL');
+    navigateTo('players');
   };
 
   const handleComparePlayer = (playerId: string) => {
@@ -352,6 +365,8 @@ export default function App() {
   };
 
   const selectedPlayer = players.find((p) => p.id === selectedPlayerId) ?? players[0];
+  const matchupPlayerA = players.find((p) => p.id === matchupPlayerAId) ?? players[0];
+  const matchupPlayerB = players.find((p) => p.id === matchupPlayerBId) ?? players[1];
 
   return (
     <div className="min-h-screen flex flex-col bg-[#000000] text-[#f5f5f7]">
@@ -360,6 +375,8 @@ export default function App() {
         onNavigate={navigateTo}
         user={user}
         onOpenAuth={openAuthModal}
+        chatOpen={chatOpen}
+        onToggleChat={() => setChatOpen((prev) => !prev)}
       />
 
       <main className="flex-1">
@@ -368,7 +385,9 @@ export default function App() {
             players={players}
             rosterStatus={rosterStatus}
             rosterSeason={rosterSeason}
-            onExplorePlayers={() => navigateTo('players')}
+            onExplorePlayers={handleExploreAllPlayers}
+            onExploreTeam={handleExploreTeam}
+            onOpenMatchup={() => navigateTo('matchup')}
             onSelectPlayer={openPlayerProfile}
           />
         )}
@@ -379,6 +398,8 @@ export default function App() {
             favorites={favorites}
             rosterStatus={rosterStatus}
             rosterSeason={rosterSeason}
+            selectedTeamFilter={playersTeamFilter}
+            onChangeTeamFilter={setPlayersTeamFilter}
             onRefreshRoster={() => loadRoster(true)}
             onToggleFavorite={handleToggleFavorite}
             onSelectPlayer={openPlayerProfile}
@@ -482,6 +503,17 @@ export default function App() {
         onSignUp={handleSignUp}
         onResendVerification={resendVerificationEmail}
         onSignOut={handleSignOut}
+      />
+
+      <ChatAiDrawer
+        isOpen={chatOpen}
+        onClose={() => setChatOpen(false)}
+        players={players}
+        rosterSeason={rosterSeason}
+        activeView={activeView}
+        selectedPlayer={selectedPlayer}
+        matchupPlayerA={matchupPlayerA}
+        matchupPlayerB={matchupPlayerB}
       />
 
       <Toast

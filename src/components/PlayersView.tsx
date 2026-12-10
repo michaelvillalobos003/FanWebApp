@@ -12,6 +12,8 @@ interface PlayersViewProps {
   favorites: string[];
   rosterStatus: RosterStatus;
   rosterSeason: number;
+  selectedTeamFilter?: string;
+  onChangeTeamFilter?: (team: string) => void;
   onRefreshRoster: () => void;
   onToggleFavorite: (playerId: string) => void;
   onSelectPlayer: (playerId: string) => void;
@@ -38,16 +40,30 @@ export default function PlayersView({
   favorites,
   rosterStatus,
   rosterSeason,
+  selectedTeamFilter,
+  onChangeTeamFilter,
   onRefreshRoster,
   onToggleFavorite,
   onSelectPlayer,
 }: PlayersViewProps) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<PlayerCategoryFilter>('All');
-  const [selectedTeam, setSelectedTeam] = useState('ALL');
+  const [localTeam, setLocalTeam] = useState(selectedTeamFilter ?? 'ALL');
   const [selectedTag, setSelectedTag] = useState('All Tags');
   const [sortBy, setSortBy] = useState<PlayerSortOption>('ops');
   const [page, setPage] = useState(1);
+
+  const selectedTeam = selectedTeamFilter ?? localTeam;
+  const setSelectedTeam = (team: string) => {
+    setLocalTeam(team);
+    onChangeTeamFilter?.(team);
+  };
+
+  useEffect(() => {
+    if (selectedTeamFilter !== undefined) {
+      setLocalTeam(selectedTeamFilter);
+    }
+  }, [selectedTeamFilter]);
 
   const teamOptions = useMemo(() => {
     const abbrs = new Set<string>();

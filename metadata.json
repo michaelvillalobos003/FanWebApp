@@ -1,5 +1,8 @@
 {
   "name": "FanWebApp",
   "description": "FanWebApp — imported from michaelvillalobos003/FanWebApp.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

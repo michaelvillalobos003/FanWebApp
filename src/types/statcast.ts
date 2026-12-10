@@ -163,3 +163,44 @@ export interface TriviaQuestion {
   correctIndex: number;
   fact: string;
 }
+
+export interface TeamStandingRow {
+  teamId: number;
+  teamAbbr: string;
+  teamName: string;
+  wins: number;
+  losses: number;
+  pct: string;
+  gb: string;
+  streak: string;
+  lastTen: string;
+  runDiff: number;
+  divisionRank: number;
+}
+
+export interface DivisionStandings {
+  divisionId: number;
+  divisionName: string;
+  league: 'AL' | 'NL';
+  teams: TeamStandingRow[];
+}
+
+export interface MlbGameTeamSide {
+  teamId: number;
+  abbr: string;
+  name: string;
+  score?: number;
+  hits?: number;
+  errors?: number;
+  isWinner?: boolean;
+}
+
+export interface MlbGameSummary {
+  gamePk: number;
+  gameDate: string;
+  seriesDescription: string;
+  statusText: string;
+  isLive: boolean;
+  away: MlbGameTeamSide;
+  home: MlbGameTeamSide;
+}

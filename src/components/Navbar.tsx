@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Menu, X } from 'lucide-react';
+import { Menu, Sparkles, X } from 'lucide-react';
 import { AppView, ScoutUser } from '../types/statcast';
 import BrandLogo from './BrandLogo';
 
@@ -8,6 +8,8 @@ interface NavbarProps {
   onNavigate: (view: AppView) => void;
   user: ScoutUser | null;
   onOpenAuth: (mode: 'login' | 'signup') => void;
+  chatOpen: boolean;
+  onToggleChat: () => void;
 }
 
 const NAV_ITEMS: { id: AppView; label: string }[] = [
@@ -17,7 +19,14 @@ const NAV_ITEMS: { id: AppView; label: string }[] = [
   { id: 'watchlist', label: 'Watchlist' },
 ];
 
-export default function Navbar({ activeView, onNavigate, user, onOpenAuth }: NavbarProps) {
+export default function Navbar({
+  activeView,
+  onNavigate,
+  user,
+  onOpenAuth,
+  chatOpen,
+  onToggleChat,
+}: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const handleNavClick = (view: AppView) => {
@@ -27,7 +36,7 @@ export default function Navbar({ activeView, onNavigate, user, onOpenAuth }: Nav
 
   return (
     <header className="sticky top-0 z-40 bg-[#000000]/90 backdrop-blur-md border-b border-[#86868b]/25">
-      <div className="max-w-[1440px] mx-auto px-5 sm:px-10 h-12 flex items-center justify-between gap-8">
+      <div className="max-w-[1440px] mx-auto px-5 sm:px-10 h-12 flex items-center justify-between gap-6">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
@@ -38,7 +47,7 @@ export default function Navbar({ activeView, onNavigate, user, onOpenAuth }: Nav
           <span>Baseball</span>
         </button>
 
-        {/* Zone 2: Nav Links (12px Platinum at 80% opacity) */}
+        {/* Zone 2: Nav Links + Chat AI next to Watchlist */}
         <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
           {NAV_ITEMS.map((item) => {
             const isActive =
@@ -64,10 +73,38 @@ export default function Navbar({ activeView, onNavigate, user, onOpenAuth }: Nav
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onClick={onToggleChat}
+            aria-pressed={chatOpen}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-normal tracking-[-0.01em] whitespace-nowrap shrink-0 cursor-pointer transition-all duration-200 border ${
+              chatOpen
+                ? 'bg-[#0071e3]/20 text-[#2997ff] border-[#2997ff]/50'
+                : 'bg-[#1d1d1f] text-[#f5f5f7] border-[#86868b]/35 hover:border-[#2997ff]/50 hover:text-[#ffffff]'
+            }`}
+          >
+            <Sparkles size={12} className="text-[#2997ff]" />
+            <span>Chat AI</span>
+          </button>
         </nav>
 
         {/* Zone 3: Auth Actions */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleChat}
+            aria-pressed={chatOpen}
+            className={`md:hidden inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] whitespace-nowrap shrink-0 cursor-pointer transition-all border ${
+              chatOpen
+                ? 'bg-[#0071e3]/20 text-[#2997ff] border-[#2997ff]/50'
+                : 'bg-[#1d1d1f] text-[#f5f5f7] border-[#86868b]/35'
+            }`}
+          >
+            <Sparkles size={12} className="text-[#2997ff]" />
+            <span>Chat AI</span>
+          </button>
+
           {user ? (
             <button
               type="button"
@@ -126,6 +163,21 @@ export default function Navbar({ activeView, onNavigate, user, onOpenAuth }: Nav
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => {
+              onToggleChat();
+              setMobileMenuOpen(false);
+            }}
+            className={`flex items-center gap-2 text-left py-2.5 px-3.5 rounded-[10px] text-[14px] cursor-pointer transition-colors ${
+              chatOpen
+                ? 'bg-[#333336] text-[#2997ff]'
+                : 'text-[#f5f5f7] hover:text-[#ffffff]'
+            }`}
+          >
+            <Sparkles size={14} className="text-[#2997ff]" />
+            <span>Chat AI</span>
+          </button>
         </div>
       )}
     </header>

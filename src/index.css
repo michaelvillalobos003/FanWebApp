@@ -161,6 +161,26 @@
   }
 }
 
+@keyframes theaterHeroSwap {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes heroProgressSweep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 .animate-theater-view {
   animation: theaterFadeUp 540ms var(--ease-apple) both;
 }
@@ -179,6 +199,15 @@
 
 .animate-theater-slide {
   animation: theaterSlideIn 520ms var(--ease-apple) both;
+}
+
+.animate-theater-hero-swap {
+  animation: theaterHeroSwap 560ms var(--ease-apple) both;
+}
+
+.animate-hero-progress {
+  transform-origin: left center;
+  animation: heroProgressSweep 4800ms linear both;
 }
 
 .animate-theater-modal {
