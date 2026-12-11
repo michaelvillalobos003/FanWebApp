@@ -10,6 +10,7 @@ export type PlayerSortOption =
   | 'whip'
   | 'strikeouts'
   | 'kPer9'
+  | 'saves'
   | 'exitVelo'
   | 'fastballMph'
   | 'name';
