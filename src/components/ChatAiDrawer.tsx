@@ -3,6 +3,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   ChevronUp,
+  Clock,
   Minus,
   RotateCcw,
   Sparkles,
@@ -14,6 +15,7 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'model';
   text: string;
+  latencyMs?: number;
 }
 
 interface ChatAiDrawerProps {
@@ -27,6 +29,9 @@ interface ChatAiDrawerProps {
   matchupPlayerB?: Player;
 }
 
+const LATENCY_STORAGE_KEY = 'baseball_ai_est_latency_ms';
+const DEFAULT_EST_LATENCY_MS = 2400;
+
 const BASE_RECOMMENDED_QUESTIONS = [
   "Who's the best MLB player right now?",
   'Who threw the fastest pitch in MLB?',
@@ -34,35 +39,57 @@ const BASE_RECOMMENDED_QUESTIONS = [
   'Who leads MLB in home runs and ERA?',
 ];
 
+function readEstimatedLatencyMs(): number {
+  try {
+    const raw = localStorage.getItem(LATENCY_STORAGE_KEY);
+    if (!raw) return DEFAULT_EST_LATENCY_MS;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 800 && parsed <= 15000) {
+      return Math.round(parsed);
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return DEFAULT_EST_LATENCY_MS;
+}
+
+function saveEstimatedLatencyMs(nextMs: number): void {
+  try {
+    localStorage.setItem(LATENCY_STORAGE_KEY, String(Math.round(nextMs)));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 function buildRosterContext(players: Player[]): string {
   if (players.length === 0) return '';
 
   const hitters = players
     .filter((p) => (p.role === 'Hitter' || p.role === 'Two-Way') && (p.ops ?? 0) > 0 && (p.atBats ?? 50) >= 20)
     .sort((a, b) => (b.ops ?? 0) - (a.ops ?? 0))
-    .slice(0, 8);
+    .slice(0, 5);
 
   const hrLeaders = players
     .filter((p) => (p.homeRuns ?? 0) > 0)
     .sort((a, b) => (b.homeRuns ?? 0) - (a.homeRuns ?? 0))
-    .slice(0, 6);
+    .slice(0, 5);
 
   const pitchers = players
     .filter((p) => (p.role === 'Pitcher' || p.role === 'Two-Way') && (p.era ?? 99) < 20 && (p.inningsPitchedNum ?? 10) >= 10)
     .sort((a, b) => (a.era ?? 99) - (b.era ?? 99))
-    .slice(0, 8);
+    .slice(0, 5);
 
   const veloLeaders = players
     .filter((p) => (p.fastballMph ?? 0) > 0)
     .sort((a, b) => (b.fastballMph ?? 0) - (a.fastballMph ?? 0))
-    .slice(0, 6);
+    .slice(0, 5);
 
   const kLeaders = players
     .filter((p) => (p.strikeouts ?? 0) > 0)
     .sort((a, b) => (b.strikeouts ?? 0) - (a.strikeouts ?? 0))
-    .slice(0, 6);
+    .slice(0, 5);
 
-  const lines: string[] = [`Total tracked active MLB players: ${players.length}`];
+  const lines: string[] = [`Tracked active MLB players: ${players.length}`];
 
   if (hitters.length > 0) {
     lines.push(
@@ -104,7 +131,7 @@ function buildRosterContext(players: Player[]): string {
 
   if (veloLeaders.length > 0) {
     lines.push(
-      'Tracked Fastball Velocity Leaders (curated roster): ' +
+      'Fastball Velocity Leaders: ' +
         veloLeaders.map((p) => `${p.name} (${p.team}): ${p.fastballMph?.toFixed(1)} mph`).join(' | ')
     );
   }
@@ -187,12 +214,18 @@ export default function ChatAiDrawer({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+  const [estimatedLatencyMs, setEstimatedLatencyMs] = useState<number>(() =>
+    readEstimatedLatencyMs()
+  );
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [isMinimized, setIsMinimized] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const requestStartRef = useRef<number>(0);
 
   const rosterContext = useMemo(() => buildRosterContext(players), [players]);
 
@@ -226,7 +259,7 @@ export default function ChatAiDrawer({
     if (isOpen && !isMinimized) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, isSending, isOpen, isMinimized]);
+  }, [messages, streamingText, isSending, isOpen, isMinimized]);
 
   useEffect(() => {
     if (isOpen && !isMinimized) {
@@ -237,14 +270,32 @@ export default function ChatAiDrawer({
     }
   }, [isOpen, isMinimized]);
 
-  // Reset minimized state if user clicks Navbar "Chat AI" to reopen
   useEffect(() => {
     if (isOpen) {
       setIsMinimized(false);
     }
   }, [isOpen]);
 
-  const requestChatReply = async (conversation: ChatMessage[]) => {
+  useEffect(() => {
+    if (!isSending) {
+      setElapsedMs(0);
+      return;
+    }
+
+    const start = requestStartRef.current || performance.now();
+    const intervalId = window.setInterval(() => {
+      setElapsedMs(performance.now() - start);
+    }, 100);
+
+    return () => window.clearInterval(intervalId);
+  }, [isSending]);
+
+  const streamChatReply = async (conversation: ChatMessage[]) => {
+    const startTime = performance.now();
+    requestStartRef.current = startTime;
+    setElapsedMs(0);
+    setStreamingText('');
+
     const response = await fetch('/api/chat', {
       method: 'POST',
       headers: {
@@ -259,6 +310,64 @@ export default function ChatAiDrawer({
       }),
     });
 
+    const contentType = response.headers.get('content-type') || '';
+
+    if (response.ok && contentType.includes('text/event-stream') && response.body) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let assembled = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() ?? '';
+
+        for (const evt of events) {
+          const lines = evt.split('\n');
+          for (const line of lines) {
+            if (!line.startsWith('data:')) continue;
+            const rawJson = line.slice(5).trim();
+            if (!rawJson) continue;
+
+            let parsed: { chunk?: string; done?: boolean; error?: string };
+            try {
+              parsed = JSON.parse(rawJson) as {
+                chunk?: string;
+                done?: boolean;
+                error?: string;
+              };
+            } catch {
+              continue;
+            }
+
+            if (parsed.error) {
+              throw new Error(parsed.error);
+            }
+            if (parsed.chunk) {
+              assembled += parsed.chunk;
+              setStreamingText(assembled);
+            }
+          }
+        }
+      }
+
+      if (!assembled.trim()) {
+        throw new Error('Received an empty response from Baseball AI.');
+      }
+
+      const totalMs = Math.round(performance.now() - startTime);
+      const nextEst = Math.round(estimatedLatencyMs * 0.45 + totalMs * 0.55);
+      setEstimatedLatencyMs(nextEst);
+      saveEstimatedLatencyMs(nextEst);
+
+      return { reply: assembled, latencyMs: totalMs };
+    }
+
+    // Fallback for JSON error/reply responses
     const rawBody = await response.text();
     let payload: { reply?: string; error?: string } = {};
     try {
@@ -275,7 +384,12 @@ export default function ChatAiDrawer({
       throw new Error(payload.error || `Baseball AI could not answer (HTTP ${response.status}).`);
     }
 
-    return payload.reply;
+    const totalMs = Math.round(performance.now() - startTime);
+    const nextEst = Math.round(estimatedLatencyMs * 0.45 + totalMs * 0.55);
+    setEstimatedLatencyMs(nextEst);
+    saveEstimatedLatencyMs(nextEst);
+
+    return { reply: payload.reply, latencyMs: totalMs };
   };
 
   const sendQuestion = async (rawPrompt: string) => {
@@ -296,11 +410,12 @@ export default function ChatAiDrawer({
     setIsSending(true);
 
     try {
-      const reply = await requestChatReply(nextMessages);
+      const { reply, latencyMs } = await streamChatReply(nextMessages);
       const aiMsg: ChatMessage = {
         id: `model-${Date.now()}`,
         role: 'model',
         text: reply,
+        latencyMs,
       };
       setMessages((prev) => [...prev, aiMsg]);
     } catch (err) {
@@ -308,6 +423,7 @@ export default function ChatAiDrawer({
         err instanceof Error ? err.message : 'Unable to connect to Baseball AI.'
       );
     } finally {
+      setStreamingText('');
       setIsSending(false);
     }
   };
@@ -318,11 +434,11 @@ export default function ChatAiDrawer({
     setErrorText(null);
     setIsSending(true);
 
-    void requestChatReply(messages)
-      .then((reply) => {
+    void streamChatReply(messages)
+      .then(({ reply, latencyMs }) => {
         setMessages((prev) => [
           ...prev,
-          { id: `model-${Date.now()}`, role: 'model', text: reply },
+          { id: `model-${Date.now()}`, role: 'model', text: reply, latencyMs },
         ]);
       })
       .catch((err) => {
@@ -331,9 +447,14 @@ export default function ChatAiDrawer({
         );
       })
       .finally(() => {
+        setStreamingText('');
         setIsSending(false);
       });
   };
+
+  const estSecondsLabel = Math.max(1, Math.round(estimatedLatencyMs / 1000));
+  const remainingSec = Math.max(0, (estimatedLatencyMs - elapsedMs) / 1000);
+  const progressPct = Math.min(92, Math.max(8, (elapsedMs / estimatedLatencyMs) * 100));
 
   if (!isOpen) return null;
 
@@ -353,7 +474,7 @@ export default function ChatAiDrawer({
               <Sparkles size={13} />
             </span>
             <span className="text-[13px] font-medium text-[#f5f5f7] group-hover:text-[#ffffff] whitespace-nowrap">
-              Baseball AI
+              {isSending ? `Baseball AI · ~${estSecondsLabel}s` : 'Baseball AI'}
             </span>
             <ChevronUp size={15} className="text-[#86868b] group-hover:text-[#f5f5f7]" />
           </button>
@@ -385,8 +506,8 @@ export default function ChatAiDrawer({
             <p className="text-[14px] font-semibold tracking-[-0.015em] text-[#f5f5f7] leading-tight truncate">
               Baseball AI
             </p>
-            <p className="text-[11px] text-[#86868b] leading-tight truncate">
-              {rosterSeason} MLB Scout · Ask anything
+            <p className="text-[11px] text-[#86868b] leading-tight truncate tabular-nums">
+              {rosterSeason} MLB Scout · Est. ~{estSecondsLabel}s reply
             </p>
           </div>
         </div>
@@ -433,13 +554,13 @@ export default function ChatAiDrawer({
           <div className="h-full flex flex-col justify-between gap-5">
             <div className="pt-2 px-1">
               <p className="text-[11px] uppercase tracking-[0.06em] text-[#2997ff] font-medium mb-1.5">
-                Live Scouting Desk
+                Fast Live Scouting Desk
               </p>
               <h3 className="apple-display text-[22px] leading-[1.15] tracking-[-0.02em] text-[#f5f5f7]">
                 Ask anything about MLB.
               </h3>
               <p className="mt-2 text-[13px] leading-[1.45] text-[#86868b]">
-                Get instant breakdowns on players, pitch velocity, {rosterSeason} stat leaders, matchups, and baseball history.
+                Instant breakdowns on players, pitch velocity, {rosterSeason} stat leaders, matchups, and baseball history. Typical reply time: ~{estSecondsLabel}s.
               </p>
             </div>
 
@@ -470,30 +591,61 @@ export default function ChatAiDrawer({
             {messages.map((msg) => (
               <div
                 key={msg.id}
-                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
               >
                 {msg.role === 'user' ? (
                   <div className="max-w-[85%] rounded-[20px] rounded-br-[6px] bg-[#0071e3] px-3.5 py-2.5 text-[13px] leading-[1.45] text-[#ffffff]">
                     {msg.text}
                   </div>
                 ) : (
-                  <div className="max-w-[92%] rounded-[20px] rounded-bl-[6px] bg-[#000000]/75 border border-[#86868b]/25 px-3.5 py-3">
-                    {renderFormattedText(msg.text)}
-                  </div>
+                  <>
+                    <div className="max-w-[92%] rounded-[20px] rounded-bl-[6px] bg-[#000000]/75 border border-[#86868b]/25 px-3.5 py-3">
+                      {renderFormattedText(msg.text)}
+                    </div>
+                    {typeof msg.latencyMs === 'number' && (
+                      <span className="mt-1 px-1.5 text-[10px] text-[#86868b] tabular-nums">
+                        Responded in {(msg.latencyMs / 1000).toFixed(1)}s
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
             ))}
 
             {isSending && (
               <div className="flex justify-start">
-                <div className="inline-flex items-center gap-2 rounded-[20px] rounded-bl-[6px] bg-[#000000]/75 border border-[#86868b]/25 px-3.5 py-2.5 text-[12px] text-[#86868b]">
-                  <span className="inline-flex gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#2997ff] animate-pulse" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#2997ff] animate-pulse [animation-delay:150ms]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#2997ff] animate-pulse [animation-delay:300ms]" />
-                  </span>
-                  <span>Scouting...</span>
-                </div>
+                {streamingText ? (
+                  <div className="max-w-[92%] rounded-[20px] rounded-bl-[6px] bg-[#000000]/75 border border-[#2997ff]/40 px-3.5 py-3 space-y-2">
+                    {renderFormattedText(streamingText)}
+                    <div className="flex items-center gap-1.5 text-[10px] text-[#2997ff] tabular-nums">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#2997ff] animate-pulse" />
+                      <span>Streaming · {(elapsedMs / 1000).toFixed(1)}s</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="w-[82%] rounded-[20px] rounded-bl-[6px] bg-[#000000]/75 border border-[#86868b]/25 px-3.5 py-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="inline-flex items-center gap-1.5 text-[#f5f5f7]">
+                        <Clock size={12} className="text-[#2997ff]" />
+                        <span>Scouting answer...</span>
+                      </span>
+                      <span className="text-[11px] text-[#2997ff] tabular-nums">
+                        {remainingSec > 0.2
+                          ? `~${Math.ceil(remainingSec)}s left`
+                          : 'Almost ready...'}
+                      </span>
+                    </div>
+                    <div className="h-1 w-full rounded-full bg-[#333336] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#0071e3] transition-[width] duration-150 ease-out"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <p className="text-[10px] text-[#86868b] tabular-nums">
+                      Est. ~{estSecondsLabel}s total · {(elapsedMs / 1000).toFixed(1)}s elapsed
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 

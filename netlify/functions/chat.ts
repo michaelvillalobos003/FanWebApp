@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 interface ChatTurnInput {
   role: 'user' | 'model';
@@ -28,24 +28,24 @@ function buildSystemInstruction(body: ChatRequestBody): string {
   const season = body.season || 2026;
   const parts: string[] = [
     `You are the Baseball Scout AI built into the Baseball MLB Analytics & Scouting platform.`,
-    `You answer any baseball question — current ${season} MLB season leaders, player breakdowns, Statcast metrics (exit velocity, barrel%, sprint speed, fastball mph, spin rate, whiff%), historical MLB records (like the fastest recorded pitches in Statcast/MLB history, e.g. Aroldis Chapman at 105.8 mph, Ben Joyce, Jordan Hicks, Mason Miller, Paul Skenes), rules, strategy, and player comparisons.`,
-    `Tone & Formatting:`,
-    `- Be crisp, insightful, and direct like an MLB front-office analyst.`,
-    `- Keep answers scannable with short paragraphs or clean bullet points when comparing players or listing stats.`,
-    `- Ground ${season} stats in the live MLB roster context below whenever relevant, and clearly note when referencing historical/all-time records vs current ${season} season figures.`,
+    `Answer any baseball question — ${season} MLB season leaders, player breakdowns, Statcast metrics (exit velocity, barrel%, sprint speed, fastball mph, spin rate, whiff%), historical records (e.g., fastest pitches ever like Aroldis Chapman at 105.8 mph, Ben Joyce, Jordan Hicks, Mason Miller, Paul Skenes), rules, strategy, and player comparisons.`,
+    `Style:`,
+    `- Be fast, crisp, and direct like an MLB front-office analyst.`,
+    `- Keep answers concise (2–4 short sentences or up to 5 crisp bullet points) unless the user asks for a deep breakdown.`,
+    `- Ground ${season} stats in the live MLB roster snapshot below whenever relevant, and clearly separate all-time records from ${season} season figures.`,
     `- Never invent exact current-day game scores you do not have.`,
   ];
 
   if (body.activeView) {
-    parts.push(`The user is currently viewing the "${body.activeView}" screen.`);
+    parts.push(`Current screen: "${body.activeView}".`);
   }
 
   if (body.activePlayerSummary && body.activePlayerSummary.trim()) {
-    parts.push(`Focused player currently open in the app:\n${body.activePlayerSummary.trim()}`);
+    parts.push(`Focused player:\n${body.activePlayerSummary.trim()}`);
   }
 
   if (body.rosterContext && body.rosterContext.trim()) {
-    parts.push(`Live ${season} MLB roster & season leaders snapshot:\n${body.rosterContext.trim()}`);
+    parts.push(`Live ${season} MLB snapshot:\n${body.rosterContext.trim()}`);
   }
 
   return parts.join('\n\n');
@@ -97,7 +97,7 @@ export default async function handler(req: Request): Promise<Response> {
         typeof m.text === 'string' &&
         m.text.trim().length > 0
     )
-    .slice(-16)
+    .slice(-12)
     .map((m) => ({
       role: m.role,
       text: m.text.trim().slice(0, 4000),
@@ -143,20 +143,56 @@ export default async function handler(req: Request): Promise<Response> {
       model: MODEL_NAME,
       config: {
         systemInstruction: buildSystemInstruction(body),
+        thinkingConfig: {
+          thinkingLevel: ThinkingLevel.LOW,
+        },
       },
       history,
     });
 
-    const response = await chat.sendMessage({
+    const streamResponse = await chat.sendMessageStream({
       message: latest.text,
     });
 
-    const replyText = response.text?.trim();
-    if (!replyText) {
-      return jsonResponse({ error: 'Received an empty response from Baseball AI.' }, 500);
-    }
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let fullReply = '';
+        try {
+          for await (const chunk of streamResponse) {
+            const text = chunk.text;
+            if (text) {
+              fullReply += text;
+              controller.enqueue(
+                encoder.encode(`data: ${JSON.stringify({ chunk: text })}\n\n`)
+              );
+            }
+          }
+          if (!fullReply.trim()) {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ error: 'Received an empty response from Baseball AI.' })}\n\n`
+              )
+            );
+          } else {
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true })}\n\n`));
+          }
+        } catch (streamErr) {
+          const { message } = getErrorStatusAndMessage(streamErr);
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: message })}\n\n`));
+        } finally {
+          controller.close();
+        }
+      },
+    });
 
-    return jsonResponse({ reply: replyText }, 200);
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+      },
+    });
   } catch (err) {
     console.error('Netlify Gemini chat error:', err);
     const { status, message } = getErrorStatusAndMessage(err);

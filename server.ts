@@ -1,6 +1,6 @@
 import express from 'express';
 import path from 'node:path';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 interface ChatTurnInput {
   role: 'user' | 'model';
@@ -23,24 +23,24 @@ function buildSystemInstruction(body: ChatRequestBody): string {
   const season = body.season || 2026;
   const parts: string[] = [
     `You are the Baseball Scout AI built into the Baseball MLB Analytics & Scouting platform.`,
-    `You answer any baseball question — current ${season} MLB season leaders, player breakdowns, Statcast metrics (exit velocity, barrel%, sprint speed, fastball mph, spin rate, whiff%), historical MLB records (like the fastest recorded pitches in Statcast/MLB history, e.g. Aroldis Chapman at 105.8 mph, Ben Joyce, Jordan Hicks, Mason Miller, Paul Skenes), rules, strategy, and player comparisons.`,
-    `Tone & Formatting:`,
-    `- Be crisp, insightful, and direct like an MLB front-office analyst.`,
-    `- Keep answers scannable with short paragraphs or clean bullet points when comparing players or listing stats.`,
-    `- Ground ${season} stats in the live MLB roster context below whenever relevant, and clearly note when referencing historical/all-time records vs current ${season} season figures.`,
+    `Answer any baseball question — ${season} MLB season leaders, player breakdowns, Statcast metrics (exit velocity, barrel%, sprint speed, fastball mph, spin rate, whiff%), historical records (e.g., fastest pitches ever like Aroldis Chapman at 105.8 mph, Ben Joyce, Jordan Hicks, Mason Miller, Paul Skenes), rules, strategy, and player comparisons.`,
+    `Style:`,
+    `- Be fast, crisp, and direct like an MLB front-office analyst.`,
+    `- Keep answers concise (2–4 short sentences or up to 5 crisp bullet points) unless the user asks for a deep breakdown.`,
+    `- Ground ${season} stats in the live MLB roster snapshot below whenever relevant, and clearly separate all-time records from ${season} season figures.`,
     `- Never invent exact current-day game scores you do not have.`,
   ];
 
   if (body.activeView) {
-    parts.push(`The user is currently viewing the "${body.activeView}" screen.`);
+    parts.push(`Current screen: "${body.activeView}".`);
   }
 
   if (body.activePlayerSummary && body.activePlayerSummary.trim()) {
-    parts.push(`Focused player currently open in the app:\n${body.activePlayerSummary.trim()}`);
+    parts.push(`Focused player:\n${body.activePlayerSummary.trim()}`);
   }
 
   if (body.rosterContext && body.rosterContext.trim()) {
-    parts.push(`Live ${season} MLB roster & season leaders snapshot:\n${body.rosterContext.trim()}`);
+    parts.push(`Live ${season} MLB snapshot:\n${body.rosterContext.trim()}`);
   }
 
   return parts.join('\n\n');
@@ -63,6 +63,55 @@ function getErrorStatusAndMessage(err: unknown): { status: number; message: stri
   };
 }
 
+function prepareConversation(body: ChatRequestBody): {
+  error?: string;
+  latestText?: string;
+  history?: { role: 'user' | 'model'; parts: { text: string }[] }[];
+} {
+  const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+  const cleaned = rawMessages
+    .filter(
+      (m): m is ChatTurnInput =>
+        Boolean(m) &&
+        (m.role === 'user' || m.role === 'model') &&
+        typeof m.text === 'string' &&
+        m.text.trim().length > 0
+    )
+    .slice(-12)
+    .map((m) => ({
+      role: m.role,
+      text: m.text.trim().slice(0, 4000),
+    }));
+
+  if (cleaned.length === 0) {
+    return { error: 'Please enter a message before sending.' };
+  }
+
+  const latest = cleaned[cleaned.length - 1];
+  if (latest.role !== 'user') {
+    return { error: 'The latest message must come from the user.' };
+  }
+
+  const prior = cleaned.slice(0, -1);
+  const history: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
+  for (const msg of prior) {
+    if (history.length === 0 && msg.role !== 'user') {
+      continue;
+    }
+    const prev = history[history.length - 1];
+    if (prev && prev.role === msg.role) {
+      prev.parts[0].text += `\n\n${msg.text}`;
+    } else {
+      history.push({ role: msg.role, parts: [{ text: msg.text }] });
+    }
+  }
+  if (history.length > 0 && history[history.length - 1].role === 'user') {
+    history.pop();
+  }
+
+  return { latestText: latest.text, history };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -81,48 +130,10 @@ async function startServer() {
     }
 
     const body = (req.body ?? {}) as ChatRequestBody;
-    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
-    const cleaned = rawMessages
-      .filter(
-        (m): m is ChatTurnInput =>
-          Boolean(m) &&
-          (m.role === 'user' || m.role === 'model') &&
-          typeof m.text === 'string' &&
-          m.text.trim().length > 0
-      )
-      .slice(-16)
-      .map((m) => ({
-        role: m.role,
-        text: m.text.trim().slice(0, 4000),
-      }));
-
-    if (cleaned.length === 0) {
-      res.status(400).json({ error: 'Please enter a message before sending.' });
+    const { error, latestText, history } = prepareConversation(body);
+    if (error || !latestText || !history) {
+      res.status(400).json({ error: error ?? 'Invalid message payload.' });
       return;
-    }
-
-    const latest = cleaned[cleaned.length - 1];
-    if (latest.role !== 'user') {
-      res.status(400).json({ error: 'The latest message must come from the user.' });
-      return;
-    }
-
-    // Ensure history starts with a user turn and alternates strictly user -> model
-    const prior = cleaned.slice(0, -1);
-    const history: { role: 'user' | 'model'; parts: { text: string }[] }[] = [];
-    for (const msg of prior) {
-      if (history.length === 0 && msg.role !== 'user') {
-        continue;
-      }
-      const prev = history[history.length - 1];
-      if (prev && prev.role === msg.role) {
-        prev.parts[0].text += `\n\n${msg.text}`;
-      } else {
-        history.push({ role: msg.role, parts: [{ text: msg.text }] });
-      }
-    }
-    if (history.length > 0 && history[history.length - 1].role === 'user') {
-      history.pop();
     }
 
     try {
@@ -139,25 +150,48 @@ async function startServer() {
         model: MODEL_NAME,
         config: {
           systemInstruction: buildSystemInstruction(body),
+          thinkingConfig: {
+            thinkingLevel: ThinkingLevel.LOW,
+          },
         },
         history,
       });
 
-      const response = await chat.sendMessage({
-        message: latest.text,
+      const streamResponse = await chat.sendMessageStream({
+        message: latestText,
       });
 
-      const replyText = response.text?.trim();
-      if (!replyText) {
-        res.status(500).json({ error: 'Received an empty response from Baseball AI.' });
-        return;
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+
+      let fullReply = '';
+      for await (const chunk of streamResponse) {
+        const text = chunk.text;
+        if (text) {
+          fullReply += text;
+          res.write(`data: ${JSON.stringify({ chunk: text })}\n\n`);
+        }
       }
 
-      res.json({ reply: replyText });
+      if (!fullReply.trim()) {
+        res.write(
+          `data: ${JSON.stringify({ error: 'Received an empty response from Baseball AI.' })}\n\n`
+        );
+      } else {
+        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+      }
+      res.end();
     } catch (err) {
       console.error('Gemini /api/chat error:', err);
       const { status, message } = getErrorStatusAndMessage(err);
-      res.status(status).json({ error: message });
+      if (res.headersSent) {
+        res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+        res.end();
+      } else {
+        res.status(status).json({ error: message });
+      }
     }
   });
 

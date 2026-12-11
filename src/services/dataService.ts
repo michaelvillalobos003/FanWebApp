@@ -306,6 +306,10 @@ function mapFirebaseAuthError(err: unknown): string {
       : '';
 
   switch (code) {
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return `Domain "${host}" is not authorized yet in Firebase Console (${FIREBASE_PROJECT_ID}). Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
     case 'auth/popup-closed-by-user':
       return 'Google sign-in popup was closed before finishing.';
     case 'auth/popup-blocked':
